@@ -3346,7 +3346,7 @@ tbody td{padding:9px 12px;font-size:15.6px;color:var(--text);vertical-align:midd
       <div><label>เวลาที่ใช้ (นาที)</label><input type="number" id="exMetaDuration" placeholder="50" min="1"></div>
     </div>
     <div class="ex-smeta-full"><label>จุดประสงค์การเรียนรู้</label><textarea id="exMetaObjectives" rows="2" placeholder="เช่น ว 2.2 ตัวชี้วัด 5.1, 5.2 — อธิบายหลักการ..."></textarea></div>
-    <div class="ex-smeta-full"><label>คำชี้แจง</label><textarea id="exMetaInstructions" rows="2" placeholder="ให้นักเรียนทำเครื่องหมาย (X) ในช่องตัวเลือกที่ถูกต้องที่สุด..."></textarea><div class="ex-smeta-hint">ถ้าเว้นว่างจะใช้คำชี้แจงมาตรฐาน</div></div>
+    <div class="ex-smeta-full"><label>คำชี้แจง</label><textarea id="exMetaInstructions" rows="2" placeholder="ให้นักเรียนฝนวงกลมตัวเลือกที่ถูกต้องที่สุด..."></textarea><div class="ex-smeta-hint">ถ้าเว้นว่างจะใช้คำชี้แจงมาตรฐาน</div></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:4px;">
       <button class="btn btn-sm" onclick="examSheetMetaCancel()">ยกเลิก</button>
       <button class="btn btn-sm" onclick="examSheetMetaPrint(false)">พิมพ์เลย</button>
@@ -4295,12 +4295,18 @@ function examBindDrop(){
   dz.addEventListener('dragleave',function(){dz.classList.remove('drag');});
   dz.addEventListener('drop',function(e){e.preventDefault();dz.classList.remove('drag');examHandleFiles(e.dataTransfer.files);});
 }
-function examOmrLayout(numQ,choicesCount){
+// รุ่นใบคำตอบ: 2 = วงเล็ก ~4 มม. (ใบที่พิมพ์ตอนนี้) · 1 = ใบเก่า (ยังตรวจได้ ห้ามแก้พิกัด)
+// ใบรุ่น 2 มีแถบดำเล็กกึ่งกลางล่าง ตัวสแกนใช้แยกรุ่นเอง
+var EX_SHEET_VER=2,EX_VMARK={x:400,y:1086,w:48,h:16},EX_R_V2=7.6,EX_GROUP=5,EX_GROUP_GAP=10;
+function examOmrLayout(numQ,choicesCount,version){
+  var v2=(version||EX_SHEET_VER)===2;
   var n=Math.min(Math.max(numQ,1),60),choices=examChoices(choicesCount),cols=n<=16?1:n<=38?2:3,rowsPerCol=Math.ceil(n/cols);
-  var areaTop=492,areaBottom=1058,areaLeft=82,areaRight=718,colW=(areaRight-areaLeft)/cols,rowH=(areaBottom-areaTop)/rowsPerCol,R=Math.max(6,Math.min(12,rowH*0.285)),bubbles=[],cells=[];
+  var areaTop=492,areaBottom=1058,areaLeft=82,areaRight=718,colW=(areaRight-areaLeft)/cols,gaps=v2?Math.floor((rowsPerCol-1)/EX_GROUP):0,rowH=(areaBottom-areaTop-gaps*EX_GROUP_GAP)/rowsPerCol,R=v2?EX_R_V2:Math.max(6,Math.min(12,rowH*0.285)),bubbles=[],cells=[],lines=[];
+  if(v2)rowH=Math.min(40,rowH);
   var step=(colW-72)/choices.length,cOff=Math.round(colW/2-(5+52+step*(choices.length-0.5)+R)/2);
-  for(var i=0;i<n;i++){var c=Math.floor(i/rowsPerCol),r=i%rowsPerCol,x0=areaLeft+c*colW,y=areaTop+r*rowH+rowH/2,numX=x0+20+cOff,optStart=x0+52+cOff,opts=[];for(var k=0;k<choices.length;k++){var cx=optStart+step*(k+0.5);opts.push({label:choices[k],x:cx,y:y});bubbles.push({q:i+1,choice:k,x:cx,y:y});}cells.push({q:i+1,numX:numX,numY:y,opts:opts});}
-  return {n:n,cols:cols,R:R,bubbles:bubbles,cells:cells,srcQuad:[[EX_MK.tl.x,EX_MK.tl.y],[EX_MK.tr.x,EX_MK.tr.y],[EX_MK.br.x,EX_MK.br.y],[EX_MK.bl.x,EX_MK.bl.y]]};
+  if(v2){step=choices.length===5?32:34;cOff=(colW-(34+step*choices.length))/2-18;}   // ตัวเลือกชิดกัน จัดกึ่งกลางคอลัมน์
+  for(var i=0;i<n;i++){var c=Math.floor(i/rowsPerCol),r=i%rowsPerCol,x0=areaLeft+c*colW,y=areaTop+r*rowH+rowH/2+(v2?Math.floor(r/EX_GROUP)*EX_GROUP_GAP:0),numX=x0+(v2?40:20)+cOff,optStart=x0+52+cOff,opts=[];if(v2&&r%EX_GROUP===EX_GROUP-1&&r<rowsPerCol-1&&i<n-1)lines.push({x1:x0+14,x2:x0+colW-14,y:y+rowH/2+EX_GROUP_GAP/2});for(var k=0;k<choices.length;k++){var cx=optStart+step*(k+0.5);opts.push({label:choices[k],x:cx,y:y});bubbles.push({q:i+1,choice:k,x:cx,y:y});}cells.push({q:i+1,numX:numX,numY:y,opts:opts});}
+  return {n:n,cols:cols,R:R,bubbles:bubbles,cells:cells,lines:lines,srcQuad:[[EX_MK.tl.x,EX_MK.tl.y],[EX_MK.tr.x,EX_MK.tr.y],[EX_MK.br.x,EX_MK.br.y],[EX_MK.bl.x,EX_MK.bl.y]]};
 }
 function examOmrToGray(img){
   var maxDim=1200,w=img.naturalWidth||img.width,h=img.naturalHeight||img.height,sc=Math.min(1,maxDim/Math.max(w,h));w=Math.round(w*sc);h=Math.round(h*sc);
@@ -4342,15 +4348,22 @@ function examQrCropFromMarkers(canvas,markers,gw,gh){
   return out;
 }
 function examSampleBubble(gray,w,h,cx,cy,r){var ri=Math.max(2,r*0.55),ri2=ri*ri,sum=0,cnt=0;for(var dy=-Math.ceil(ri);dy<=Math.ceil(ri);dy++)for(var dx=-Math.ceil(ri);dx<=Math.ceil(ri);dx++){if(dx*dx+dy*dy>ri2)continue;var x=(cx+dx)|0,y=(cy+dy)|0;if(x<0||y<0||x>=w||y>=h)continue;sum+=gray[y*w+x];cnt++;}return cnt?sum/cnt:255;}
+// ใบรุ่น 2: ทุกจุดบนแถบกึ่งกลางล่างต้องมืดกว่ากระดาษข้างๆ ชัดเจน
+function examDetectSheetVersion(gray,w,h,Hm){
+  var at=function(x){var p=examApplyH(Hm,x,EX_VMARK.y);return examSampleBubble(gray,w,h,p[0],p[1],5);};
+  var paper=(at(EX_VMARK.x-60)+at(EX_VMARK.x+60))/2,bar=Math.max(at(EX_VMARK.x-14),at(EX_VMARK.x),at(EX_VMARK.x+14));
+  return bar<paper*0.65?2:1;
+}
 function examRunOMR(img,numQ,manualQuad,choicesCount){
   var g=examOmrToGray(img),gray=g.gray,w=g.w,h=g.h,markers;
   if(manualQuad&&manualQuad.length===4)markers=manualQuad.map(function(p){return [p[0],p[1]];});else{var det=examDetectMarkers(gray,w,h,examOtsu(gray));if(!det)return {ok:false,reason:'หาจุดดำ 4 มุมไม่เจอ'};markers=det.pts;}
-  var choices=examChoices(choicesCount),L=examOmrLayout(numQ,choices.length),Hm=examSolveHomography(L.srcQuad,markers);if(!Hm)return {ok:false,reason:'คำนวณตำแหน่งไม่สำเร็จ'};
+  var choices=examChoices(choicesCount),Hm=examSolveHomography(examOmrLayout(numQ,choices.length).srcQuad,markers);if(!Hm)return {ok:false,reason:'คำนวณตำแหน่งไม่สำเร็จ'};
+  var version=examDetectSheetVersion(gray,w,h,Hm),L=examOmrLayout(numQ,choices.length,version);
   var dPhoto=Math.hypot(markers[1][0]-markers[0][0],markers[1][1]-markers[0][1]),dCanon=Math.hypot(L.srcQuad[1][0]-L.srcQuad[0][0],L.srcQuad[1][1]-L.srcQuad[0][1]),bubbleR=Math.max(4,L.R*(dPhoto/dCanon));
   var answers={},uncertain=0;
   for(var q=1;q<=numQ;q++){var bubbles=[];for(var k=0;k<choices.length;k++){var b=L.bubbles[(q-1)*choices.length+k],pt=examApplyH(Hm,b.x,b.y),bright=examSampleBubble(gray,w,h,pt[0],pt[1],bubbleR);bubbles.push({choice:choices[k],bright:bright});}var paper=Math.max.apply(null,bubbles.map(function(b){return b.bright;}));bubbles.forEach(function(b){b.dark=paper-b.bright;});var dark=bubbles.map(function(b){return b.dark;}),wi=0;for(k=1;k<choices.length;k++)if(dark[k]>dark[wi])wi=k;var c0=dark[wi],c1=dark.slice().sort(function(a,b){return b-a;})[1]||0;if(c0<EX_DARK_MIN)answers[q]='-';else if(c1>EX_AMBIG*c0){answers[q]='?';uncertain++;}else answers[q]=choices[wi];}
   var blankCount=Object.values(answers).filter(function(a){return a==='-';}).length;
-  return {ok:true,answers:answers,uncertain:uncertain,blankCount:blankCount,markedCount:numQ-blankCount,choicesCount:choices.length,markers:markers,gw:w,gh:h};
+  return {ok:true,answers:answers,uncertain:uncertain,blankCount:blankCount,markedCount:numQ-blankCount,choicesCount:choices.length,sheetVersion:version,markers:markers,gw:w,gh:h};
 }
 function examChooseBestOMR(img,numQ,manualQuad,preferredChoices,key){var first=examRunOMR(img,numQ,manualQuad,preferredChoices);if(!first.ok)return first;if(first.blankCount<Math.ceil(numQ*0.65)||Object.values(key||{}).indexOf('จ')>=0)return first;var other=preferredChoices===5?4:5,second=examRunOMR(img,numQ,manualQuad,other);if(!second.ok)return first;return second.markedCount>first.markedCount+Math.ceil(numQ*0.15)?second:first;}
 function examImageFromDataUrl(url){return new Promise(function(resolve,reject){var img=new Image();img.onload=function(){resolve(img);};img.onerror=function(){reject(new Error('โหลดรูปไม่ได้'));};img.src=url;});}
@@ -4670,7 +4683,7 @@ async function examGradeCanvas(page,index,key,numQ,choices,noGuess){
   var objTotal=Number(EX.subject.objective_full||numQ),objScore=g.keyCount?g.correct/g.keyCount*objTotal:0,subTotal=Number(EX.subject.subjective_full||0);
   var res={page:index+1,file:page.name,pdfPage:page.page,ok:true,student:student,qr:qr,mapMethod:qr?'QR':'ลำดับหน้า',capturedAt:capturedAt,uncertain:omr.uncertain,blank:g.blank,answers:omr.answers,objective_score:objScore,objective_total:objTotal,subjective_score:0,subjective_total:subTotal,target_total:Number(EX.structure.max_score||EX.subject.target_full||0)};
   // เก็บภาพกระดาษ + ตำแหน่งมาร์กเกอร์ไว้ในหน่วยความจำ (เฉพาะรอบสแกนนี้) สำหรับหน้า review เทียบภาพจริง
-  if(omr.markers){res.sheetImg=page.canvas.toDataURL('image/jpeg',0.8);res.omrMarkers=omr.markers;res.omrDims={w:omr.gw,h:omr.gh};res.omrChoices=omr.choicesCount;}
+  if(omr.markers){res.sheetImg=page.canvas.toDataURL('image/jpeg',0.8);res.omrMarkers=omr.markers;res.omrDims={w:omr.gw,h:omr.gh};res.omrChoices=omr.choicesCount;res.omrVersion=omr.sheetVersion;}
   examRecalcResult(res);
   return res;
 }
@@ -4829,7 +4842,7 @@ function examDrawSheet(r,canvas,targetW){
     canvas.width=Math.round(iw*scale);canvas.height=Math.round(ih*scale);
     var ctx=canvas.getContext('2d');ctx.drawImage(im,0,0,canvas.width,canvas.height);
     var key=EX.subject.answer_key||{},numQ=Number(EX.subject.num_questions||20),choices=examChoices(r.omrChoices||EX.subject.choices);
-    var L=examOmrLayout(numQ,choices.length),Hm=examSolveHomography(L.srcQuad,r.omrMarkers);if(!Hm)return;
+    var L=examOmrLayout(numQ,choices.length,r.omrVersion),Hm=examSolveHomography(L.srcQuad,r.omrMarkers);if(!Hm)return;
     var dP=Math.hypot(r.omrMarkers[1][0]-r.omrMarkers[0][0],r.omrMarkers[1][1]-r.omrMarkers[0][1]);
     var dC=Math.hypot(L.srcQuad[1][0]-L.srcQuad[0][0],L.srcQuad[1][1]-L.srcQuad[0][1]);
     var rad=Math.max(5,L.R*dP/dC)*scale;
@@ -5188,19 +5201,44 @@ async function examDoPrintSheets(meta){
   w.document.write('<!doctype html><html lang="th"><head><meta charset="utf-8"><title>กระดาษคำตอบ</title><link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet"><style>body{margin:0;background:#eee;font-family:Sarabun,sans-serif}.sheet{width:210mm;height:297mm;margin:0 auto;background:#fff;page-break-after:always;display:flex;align-items:center;justify-content:center}svg{width:100%;height:100%;display:block}@page{size:A4 portrait;margin:0}@media print{body{background:#fff}.sheet{margin:0;box-shadow:none}}</style></head><body>'+html+'<scr'+'ipt>window.onload=function(){setTimeout(function(){window.print();},500);}</scr'+'ipt></body></html>');
   w.document.close();
 }
+var EX_INSTR_DEFAULT='ให้นักเรียนฝนวงกลมตัวเลือกที่ถูกต้องที่สุดเพียงข้อเดียว ฝนให้เต็มวงและเข้ม ใช้ดินสอ 2B ถ้าเปลี่ยนคำตอบให้ลบให้สะอาด';
+var EX_logoPromise=null;
+// ตราโรงเรียนสำหรับหัวใบคำตอบ: ตัดขอบขาวของ logo.png แล้วแปลงเป็น data URL (โหลดไม่ได้ = พิมพ์โดยไม่มีตรา)
+function examLoadLogo(){
+  if(EX_logoPromise)return EX_logoPromise;
+  EX_logoPromise=new Promise(function(resolve){
+    var im=new Image();
+    im.onerror=function(){EX_logoPromise=null;resolve('');};
+    im.onload=function(){try{
+      var w=400,h=Math.round(im.naturalHeight*w/im.naturalWidth),c=document.createElement('canvas');c.width=w;c.height=h;
+      var x=c.getContext('2d');x.drawImage(im,0,0,w,h);
+      var d=x.getImageData(0,0,w,h).data,x0=w,y0=h,x1=0,y1=0;
+      for(var j=0;j<h;j++)for(var i=0;i<w;i++){var k=(j*w+i)*4;if(d[k+3]>20&&Math.min(d[k],d[k+1],d[k+2])<235){if(i<x0)x0=i;if(i>x1)x1=i;if(j<y0)y0=j;if(j>y1)y1=j;}}
+      if(x1<=x0||y1<=y0){resolve('');return;}
+      var out=document.createElement('canvas');out.width=x1-x0+1;out.height=y1-y0+1;
+      out.getContext('2d').drawImage(c,x0,y0,out.width,out.height,0,0,out.width,out.height);
+      resolve(out.toDataURL('image/png'));
+    }catch(e){resolve('');}};
+    im.src='logo.png';
+  });
+  return EX_logoPromise;
+}
 async function examBuildSheetSVG(subject,student,meta){
   meta=meta||{};
   var n=Math.min(parseInt(subject.num_questions)||20,60),choices=examChoiceCount(subject.choices),L=examOmrLayout(n,choices),hf=EX_MK.size/2,CX=400,qr='';
   var payload=examSheetPayload(subject,student),code=examSheetCode(payload);
   try{qr=await examMakeQr(payload);}catch(e){EX.qrPrintFallbackCount=(EX.qrPrintFallbackCount||0)+1;}
   var school=subject.school_name||'โรงเรียนนายางกลักพิทยาคม',exam=subject.exam_title||'',subj=subject.subject_name||'',subCode=subject.subject_code||'',room=student._room_name||subject.room||'';
-  var instrDefault='ให้นักเรียนทำเครื่องหมาย (X) ในช่องตัวเลือกที่ถูกต้องที่สุดเพียงข้อเดียว ห้ามใช้ดินสอ ใช้ปากกาน้ำเงินหรือดำ';
-  var instr=meta.instructions||instrDefault;
-  var iL1=instr.slice(0,76),iL2=instr.slice(76,152);
+  var instr=meta.instructions||EX_INSTR_DEFAULT;
+  if(instr.indexOf('ทำเครื่องหมาย (X) ในช่องตัวเลือกที่ถูกต้องที่สุดเพียงข้อเดียว')>=0)instr=EX_INSTR_DEFAULT;   // ข้อความเริ่มต้นเดิมที่เคยบันทึกไว้
+  var cut=instr.length>76?instr.lastIndexOf(' ',76):-1;if(cut<40)cut=76;
+  var iL1=instr.slice(0,cut),iL2=instr.slice(cut,cut+80).trim();
   var obj=meta.objectives||'',oL1=obj.slice(0,80),oL2=obj.slice(80,155);
   var svg='<svg viewBox="0 0 800 1130" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="background:#fff;font-family:Sarabun,sans-serif">';
   // corner markers
   [EX_MK.tl,EX_MK.tr,EX_MK.br,EX_MK.bl].forEach(function(m){svg+='<rect x="'+(m.x-hf)+'" y="'+(m.y-hf)+'" width="'+EX_MK.size+'" height="'+EX_MK.size+'" fill="#000"/>';});
+  // แถบบอกรุ่นใบ (ไม่ใช่จัตุรัส ตัวหาจุดมุมจึงไม่หยิบไปใช้)
+  svg+='<rect x="'+(EX_VMARK.x-EX_VMARK.w/2)+'" y="'+(EX_VMARK.y-EX_VMARK.h/2)+'" width="'+EX_VMARK.w+'" height="'+EX_VMARK.h+'" fill="#000"/>';
   // ── HEADER BOX (y=78–313, h=235) ──
   svg+='<rect x="82" y="78" width="636" height="235" rx="2" fill="none" stroke="#000" stroke-width="1.5"/>';
   // QR box top-right
@@ -5208,8 +5246,11 @@ async function examBuildSheetSVG(subject,student,meta){
   if(qr)svg+='<image href="'+qr+'" xlink:href="'+qr+'" x="642" y="101" width="64" height="64"/>';
   else svg+='<text x="674" y="136" text-anchor="middle" font-size="9" fill="#c62828">QR ไม่โหลด</text>';
   svg+='<text x="674" y="177" text-anchor="middle" font-size="7.5" fill="#777">'+examEsc(code)+'</text>';
-  // title (centered over x=82..638)
-  var tCX=360;
+  // ตราโรงเรียนมุมซ้ายบน (คู่กับ QR มุมขวา)
+  var logo=await examLoadLogo();
+  if(logo)svg+='<image href="'+logo+'" xlink:href="'+logo+'" x="94" y="86" width="72" height="82"/>';
+  // title (กึ่งกลางหน้า)
+  var tCX=400;
   svg+='<text x="'+tCX+'" y="108" text-anchor="middle" font-size="22" font-weight="700">'+examEsc(school)+'</text>';
   svg+='<text x="'+tCX+'" y="129" text-anchor="middle" font-size="15">'+examEsc(exam)+'</text>';
   var subjLine=(subCode?examEsc(subCode)+' · ':'')+examEsc(subj)+(room?' · '+examEsc(room):'');
@@ -5217,10 +5258,10 @@ async function examBuildSheetSVG(subject,student,meta){
   // info row: 4 cells
   var infoCells=[{l:'วันที่สอบ',v:meta.date||'–'},{l:'เวลาสอบ',v:meta.time||'–'},{l:'คะแนนเต็ม',v:meta.score?meta.score+' คะแนน':'–'},{l:'เวลาที่ใช้',v:meta.duration?meta.duration+' นาที':'–'}];
   var cw=636/4;
-  infoCells.forEach(function(c,i){var cx=82+cw*i+cw/2;svg+='<text x="'+cx+'" y="177" text-anchor="middle" font-size="11" fill="#777">'+examEsc(c.l)+'</text><text x="'+cx+'" y="198" text-anchor="middle" font-size="14" font-weight="700" fill="#111">'+examEsc(c.v)+'</text>';});
+  infoCells.forEach(function(c,i){var cx=82+cw*i+cw/2;svg+='<text x="'+cx+'" y="192" text-anchor="middle" font-size="11" fill="#777">'+examEsc(c.l)+'</text><text x="'+cx+'" y="212" text-anchor="middle" font-size="14" font-weight="700" fill="#111">'+examEsc(c.v)+'</text>';});
   // objectives
-  svg+='<text x="98" y="232" font-size="12" fill="#333"><tspan font-weight="700">จุดประสงค์: </tspan>'+examEsc(oL1||'–')+'</text>';
-  if(oL2)svg+='<text x="98" y="250" font-size="12" fill="#555">'+examEsc(oL2)+'</text>';
+  svg+='<text x="98" y="240" font-size="12" fill="#333"><tspan font-weight="700">จุดประสงค์: </tspan>'+examEsc(oL1||'–')+'</text>';
+  if(oL2)svg+='<text x="98" y="258" font-size="12" fill="#555">'+examEsc(oL2)+'</text>';
   // ── INSTRUCTIONS BOX (y=319–389) ──
   svg+='<rect x="82" y="319" width="636" height="72" rx="2" fill="#f8f8f8" stroke="#ddd" stroke-width="1"/>';
   svg+='<text x="98" y="340" font-size="13" font-weight="700" fill="#222">คำชี้แจง: <tspan font-weight="400" fill="#333">'+examEsc(iL1)+'</tspan></text>';
@@ -5234,8 +5275,9 @@ async function examBuildSheetSVG(subject,student,meta){
   // scan note
   svg+='<text x="400" y="478" text-anchor="middle" font-size="11" fill="#bbb">ถ่าย/สแกนให้เห็นจุดดำครบ 4 มุม</text>';
   // ── OMR cells ──
-  var fSize=Math.max(9,Math.min(14,L.R*1.15)),lSize=Math.max(8,Math.min(11,L.R*0.88));
-  L.cells.forEach(function(cell){svg+='<text x="'+cell.numX+'" y="'+(cell.numY+4)+'" text-anchor="end" font-size="'+fSize+'" font-weight="700">'+cell.q+'.</text>';cell.opts.forEach(function(o){svg+='<text x="'+(o.x-L.R-5)+'" y="'+(o.y+4)+'" text-anchor="end" font-size="'+lSize+'" fill="#444">'+o.label+'</text><circle cx="'+o.x+'" cy="'+o.y+'" r="'+L.R+'" fill="#fff" stroke="#000" stroke-width="1.2"/>';});});
+  var fSize=13,lSize=11;
+  L.lines.forEach(function(l){svg+='<line x1="'+l.x1+'" y1="'+l.y+'" x2="'+l.x2+'" y2="'+l.y+'" stroke="#aaa" stroke-width="0.8"/>';});
+  L.cells.forEach(function(cell){svg+='<text x="'+cell.numX+'" y="'+(cell.numY+4)+'" text-anchor="end" font-size="'+fSize+'" font-weight="700">'+cell.q+'.</text>';cell.opts.forEach(function(o){svg+='<text x="'+(o.x-L.R-4)+'" y="'+(o.y+4)+'" text-anchor="end" font-size="'+lSize+'" fill="#444">'+o.label+'</text><circle cx="'+o.x+'" cy="'+o.y+'" r="'+L.R+'" fill="#fff" stroke="#000" stroke-width="1.2"/>';});});
   return svg+'</svg>';
 }
 function examSheetPayload(subject,student){
