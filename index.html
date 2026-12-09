@@ -4309,7 +4309,7 @@ function examOmrLayout(numQ,choicesCount,version){
   return {n:n,cols:cols,R:R,bubbles:bubbles,cells:cells,lines:lines,srcQuad:[[EX_MK.tl.x,EX_MK.tl.y],[EX_MK.tr.x,EX_MK.tr.y],[EX_MK.br.x,EX_MK.br.y],[EX_MK.bl.x,EX_MK.bl.y]]};
 }
 function examOmrToGray(img){
-  var maxDim=1200,w=img.naturalWidth||img.width,h=img.naturalHeight||img.height,sc=Math.min(1,maxDim/Math.max(w,h));w=Math.round(w*sc);h=Math.round(h*sc);
+  var maxDim=1600,w=img.naturalWidth||img.width,h=img.naturalHeight||img.height,sc=Math.min(1,maxDim/Math.max(w,h));w=Math.round(w*sc);h=Math.round(h*sc);
   var cv=document.createElement('canvas');cv.width=w;cv.height=h;var ctx=cv.getContext('2d');ctx.drawImage(img,0,0,w,h);
   var d=ctx.getImageData(0,0,w,h).data,gray=new Uint8Array(w*h);for(var i=0,j=0;i<d.length;i+=4,j++)gray[j]=(d[i]*0.299+d[i+1]*0.587+d[i+2]*0.114)|0;return {gray:gray,w:w,h:h};
 }
@@ -4354,16 +4354,48 @@ function examDetectSheetVersion(gray,w,h,Hm){
   var paper=(at(EX_VMARK.x-60)+at(EX_VMARK.x+60))/2,bar=Math.max(at(EX_VMARK.x-14),at(EX_VMARK.x),at(EX_VMARK.x+14));
   return bar<paper*0.65?2:1;
 }
+// กระดาษโก่ง/ไม่เรียบทำให้วงเล็กคลาดจากตำแหน่งคำนวณ: หาตำแหน่งจริงของแต่ละข้อจากเส้นวงที่พิมพ์
+// คืนค่าเลื่อน [dx,dy] ของแต่ละวง ในพิกัดใบ (ค้นไม่เกินครึ่งระยะห่างแถว จึงไม่กระโดดไปข้อข้างๆ)
+function examLocateRow(gray,w,h,Hm,opts,R){
+  var px=function(x,y){var p=examApplyH(Hm,x,y),i=p[0]|0,j=p[1]|0;return i<0||j<0||i>=w||j>=h?255:gray[j*w+i];};
+  var cos=[],sin=[];for(var a=0;a<16;a++){cos.push(Math.cos(a*Math.PI/8));sin.push(Math.sin(a*Math.PI/8));}
+  var ringScore=function(cx,cy){
+    var s=0;
+    for(var a=0;a<16;a++){
+      var ring=Math.min(px(cx+(R-0.8)*cos[a],cy+(R-0.8)*sin[a]),px(cx+R*cos[a],cy+R*sin[a]),px(cx+(R+0.8)*cos[a],cy+(R+0.8)*sin[a]));
+      s+=Math.max(0,Math.min(70,px(cx+(R+3.2)*cos[a],cy+(R+3.2)*sin[a])-ring));   // เส้นวงต้องเข้มกว่ากระดาษรอบนอก
+    }
+    return s;
+  };
+  var score=function(dx,dy){
+    var sum=0,max=0;
+    for(var k=0;k<opts.length;k++){
+      var s=ringScore(opts[k].x+dx,opts[k].y+dy);
+      sum+=s;if(s>max)max=s;
+    }
+    return sum-(opts.length>2?max:0)-(Math.abs(dx)+Math.abs(dy))*opts.length*1.5;   // ตัดวงที่เด่นสุด (อาจเป็นวงที่ฝน)
+  };
+  var best=[0,0],bs=score(0,0);
+  var search=function(cx,cy,span,step){for(var dy=cy-span;dy<=cy+span+0.01;dy+=step)for(var dx=cx-span;dx<=cx+span+0.01;dx+=step){var v=score(dx,dy);if(v>bs){bs=v;best=[dx,dy];}}};
+  search(0,0,12,2);
+  search(best[0],best[1],1.5,0.75);
+  // กระดาษยับเป็นลอน: วงในข้อเดียวกันคลาดไม่เท่ากัน จึงปรับละเอียดทีละวงอีกเล็กน้อย
+  return opts.map(function(o){
+    var at=best,top=ringScore(o.x+best[0],o.y+best[1]);
+    for(var dy=-4;dy<=4;dy+=1)for(var dx=-4;dx<=4;dx+=1){var v=ringScore(o.x+best[0]+dx,o.y+best[1]+dy)-(Math.abs(dx)+Math.abs(dy))*12;if(v>top){top=v;at=[best[0]+dx,best[1]+dy];}}
+    return at;
+  });
+}
 function examRunOMR(img,numQ,manualQuad,choicesCount){
   var g=examOmrToGray(img),gray=g.gray,w=g.w,h=g.h,markers;
   if(manualQuad&&manualQuad.length===4)markers=manualQuad.map(function(p){return [p[0],p[1]];});else{var det=examDetectMarkers(gray,w,h,examOtsu(gray));if(!det)return {ok:false,reason:'หาจุดดำ 4 มุมไม่เจอ'};markers=det.pts;}
   var choices=examChoices(choicesCount),Hm=examSolveHomography(examOmrLayout(numQ,choices.length).srcQuad,markers);if(!Hm)return {ok:false,reason:'คำนวณตำแหน่งไม่สำเร็จ'};
   var version=examDetectSheetVersion(gray,w,h,Hm),L=examOmrLayout(numQ,choices.length,version);
   var dPhoto=Math.hypot(markers[1][0]-markers[0][0],markers[1][1]-markers[0][1]),dCanon=Math.hypot(L.srcQuad[1][0]-L.srcQuad[0][0],L.srcQuad[1][1]-L.srcQuad[0][1]),bubbleR=Math.max(4,L.R*(dPhoto/dCanon));
-  var answers={},uncertain=0;
-  for(var q=1;q<=numQ;q++){var bubbles=[];for(var k=0;k<choices.length;k++){var b=L.bubbles[(q-1)*choices.length+k],pt=examApplyH(Hm,b.x,b.y),bright=examSampleBubble(gray,w,h,pt[0],pt[1],bubbleR);bubbles.push({choice:choices[k],bright:bright});}var paper=Math.max.apply(null,bubbles.map(function(b){return b.bright;}));bubbles.forEach(function(b){b.dark=paper-b.bright;});var dark=bubbles.map(function(b){return b.dark;}),wi=0;for(k=1;k<choices.length;k++)if(dark[k]>dark[wi])wi=k;var c0=dark[wi],c1=dark.slice().sort(function(a,b){return b-a;})[1]||0;if(c0<EX_DARK_MIN)answers[q]='-';else if(c1>EX_AMBIG*c0){answers[q]='?';uncertain++;}else answers[q]=choices[wi];}
+  var answers={},uncertain=0,offsets={},sampleR=bubbleR*(version===2?1.15:1);
+  for(var q=1;q<=numQ;q++){var bubbles=[],off=L.cells[q-1]?examLocateRow(gray,w,h,Hm,L.cells[q-1].opts,L.R):null;offsets[q]=off;for(var k=0;k<choices.length;k++){var b=L.bubbles[(q-1)*choices.length+k],d=(off&&off[k])||[0,0],pt=examApplyH(Hm,b.x+d[0],b.y+d[1]),bright=examSampleBubble(gray,w,h,pt[0],pt[1],sampleR);bubbles.push({choice:choices[k],bright:bright});}var paper=Math.max.apply(null,bubbles.map(function(b){return b.bright;}));bubbles.forEach(function(b){b.dark=paper-b.bright;});var dark=bubbles.map(function(b){return b.dark;}),wi=0;for(k=1;k<choices.length;k++)if(dark[k]>dark[wi])wi=k;var c0=dark[wi],c1=dark.slice().sort(function(a,b){return b-a;})[1]||0;if(c0<EX_DARK_MIN)answers[q]='-';else if(c1>EX_AMBIG*c0){answers[q]='?';uncertain++;}else answers[q]=choices[wi];}
   var blankCount=Object.values(answers).filter(function(a){return a==='-';}).length;
-  return {ok:true,answers:answers,uncertain:uncertain,blankCount:blankCount,markedCount:numQ-blankCount,choicesCount:choices.length,sheetVersion:version,markers:markers,gw:w,gh:h};
+  return {ok:true,answers:answers,uncertain:uncertain,blankCount:blankCount,markedCount:numQ-blankCount,choicesCount:choices.length,sheetVersion:version,offsets:offsets,markers:markers,gw:w,gh:h};
 }
 function examChooseBestOMR(img,numQ,manualQuad,preferredChoices,key){var first=examRunOMR(img,numQ,manualQuad,preferredChoices);if(!first.ok)return first;if(first.blankCount<Math.ceil(numQ*0.65)||Object.values(key||{}).indexOf('จ')>=0)return first;var other=preferredChoices===5?4:5,second=examRunOMR(img,numQ,manualQuad,other);if(!second.ok)return first;return second.markedCount>first.markedCount+Math.ceil(numQ*0.15)?second:first;}
 function examImageFromDataUrl(url){return new Promise(function(resolve,reject){var img=new Image();img.onload=function(){resolve(img);};img.onerror=function(){reject(new Error('โหลดรูปไม่ได้'));};img.src=url;});}
@@ -4683,7 +4715,7 @@ async function examGradeCanvas(page,index,key,numQ,choices,noGuess){
   var objTotal=Number(EX.subject.objective_full||numQ),objScore=g.keyCount?g.correct/g.keyCount*objTotal:0,subTotal=Number(EX.subject.subjective_full||0);
   var res={page:index+1,file:page.name,pdfPage:page.page,ok:true,student:student,qr:qr,mapMethod:qr?'QR':'ลำดับหน้า',capturedAt:capturedAt,uncertain:omr.uncertain,blank:g.blank,answers:omr.answers,objective_score:objScore,objective_total:objTotal,subjective_score:0,subjective_total:subTotal,target_total:Number(EX.structure.max_score||EX.subject.target_full||0)};
   // เก็บภาพกระดาษ + ตำแหน่งมาร์กเกอร์ไว้ในหน่วยความจำ (เฉพาะรอบสแกนนี้) สำหรับหน้า review เทียบภาพจริง
-  if(omr.markers){res.sheetImg=page.canvas.toDataURL('image/jpeg',0.8);res.omrMarkers=omr.markers;res.omrDims={w:omr.gw,h:omr.gh};res.omrChoices=omr.choicesCount;res.omrVersion=omr.sheetVersion;}
+  if(omr.markers){res.sheetImg=page.canvas.toDataURL('image/jpeg',0.8);res.omrMarkers=omr.markers;res.omrDims={w:omr.gw,h:omr.gh};res.omrChoices=omr.choicesCount;res.omrVersion=omr.sheetVersion;res.omrOffsets=omr.offsets;}
   examRecalcResult(res);
   return res;
 }
@@ -4850,7 +4882,7 @@ function examDrawSheet(r,canvas,targetW){
       var a=r.answers[q]||'-',k=key[q],cell=L.cells[q-1];if(!cell)continue;
       if(a!=='-'&&a!=='?'){
         var ki=choices.indexOf(a);if(ki<0)continue;
-        var o=cell.opts[ki],pt=examApplyH(Hm,o.x,o.y);
+        var o=cell.opts[ki],off=(r.omrOffsets&&r.omrOffsets[q]&&r.omrOffsets[q][ki])||[0,0],pt=examApplyH(Hm,o.x+off[0],o.y+off[1]);
         ctx.beginPath();ctx.arc(pt[0]*scale,pt[1]*scale,rad*1.3,0,7);
         ctx.lineWidth=Math.max(2,rad*0.4);ctx.strokeStyle=(k==null)?'#546e7a':(a===k?'#2e7d32':'#c62828');ctx.stroke();
       }else if(a==='?'){
