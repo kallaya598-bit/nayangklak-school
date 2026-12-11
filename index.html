@@ -3405,17 +3405,17 @@ tbody td{padding:9px 12px;font-size:15.6px;color:var(--text);vertical-align:midd
 <!-- Standalone exam creation modal -->
 <div class="ex-sa-modal" id="exSaModal">
   <div class="ex-sa-box">
-    <h3>📋 สร้างข้อสอบอิสระ</h3>
-    <div style="margin-bottom:10px;"><label>ชื่อการสอบ / ชื่อวิชา</label><input id="exSaTitle" placeholder="เช่น สอบซ่อม ฟิสิกส์ 3 / สอบเพิ่มเติม ม.5/1"></div>
+    <h3 id="exSaHead">📋 สร้างข้อสอบอิสระ</h3>
+    <div id="exSaTitleWrap" style="margin-bottom:10px;"><label>ชื่อการสอบ / ชื่อวิชา</label><input id="exSaTitle" placeholder="เช่น สอบซ่อม ฟิสิกส์ 3 / สอบเพิ่มเติม ม.5/1"></div>
     <div style="margin-bottom:6px;"><label>เลือกห้องเรียน (เลือกได้หลายห้อง)</label></div>
     <div class="ex-sa-rooms" id="exSaRooms"><div style="color:#aaa;font-size:12px;">กำลังโหลด...</div></div>
-    <div class="form-row" style="margin-bottom:10px;">
+    <div class="form-row" id="exSaOptRow" style="margin-bottom:10px;">
       <div style="flex:1;"><label>จำนวนข้อปรนัย</label><input type="number" id="exSaNumQ" value="20" min="1" max="60"></div>
       <div style="flex:1;"><label>ตัวเลือก</label><select id="exSaChoices"><option value="4">ก ข ค ง (4)</option><option value="5">ก ข ค ง จ (5)</option></select></div>
     </div>
     <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
       <button class="btn btn-sm" onclick="examCloseSaModal()">ยกเลิก</button>
-      <button class="btn btn-primary btn-sm" onclick="examCreateSa()">✅ สร้างและใช้งาน</button>
+      <button class="btn btn-primary btn-sm" id="exSaSubmit" onclick="examCreateSa()">✅ สร้างและใช้งาน</button>
     </div>
   </div>
 </div>
@@ -4678,9 +4678,8 @@ async function examRunBatch(){
 async function examEnsureReady(){
   if(!EX.subject||!EX.subject.id){toast('บันทึก/เลือกชุดข้อสอบก่อน','err');return false;}
   if(!EX.students.length){
-    if(EX.standalone&&EX.subject.room_ids){
-      var rids=EX.subject.room_ids.split(',').filter(Boolean);
-      await examLoadStudentsFromRooms(rids);
+    if(EX.standalone){
+      await examLoadStudentsFromRooms(examGetSaRoomIds(EX.subject));
     }else{
       await examLoadStudents();
     }
@@ -5084,36 +5083,62 @@ function examExportCsv(){
 }
 
 // ---- Standalone exam functions ----
-async function examOpenSaModal(){
+async function examOpenSaModal(editId){
   var el=document.getElementById('exSaRooms');
   el.innerHTML='<div style="color:#aaa;font-size:12px;">กำลังโหลด...</div>';
+  // editId = แก้เฉพาะห้องของข้อสอบเดิม (ซ่อนช่องชื่อ/จำนวนข้อ เฉลยไม่ถูกแตะ)
+  EX._saEditId=editId||null;
+  document.getElementById('exSaHead').textContent=editId?'🏫 แก้ห้องที่สอบ':'📋 สร้างข้อสอบอิสระ';
+  document.getElementById('exSaSubmit').textContent=editId?'💾 บันทึกห้อง':'✅ สร้างและใช้งาน';
+  document.getElementById('exSaTitleWrap').style.display=editId?'none':'';
+  document.getElementById('exSaOptRow').style.display=editId?'none':'';
   document.getElementById('exSaTitle').value='';
   document.getElementById('exSaNumQ').value=20;
   document.getElementById('exSaChoices').value='4';
   document.getElementById('exSaModal').style.display='flex';
   var rooms=await api('/rest/v1/classrooms?select=id,room_name&order=room_name').catch(function(){return[];});
-  el.innerHTML=(rooms&&rooms.length)?rooms.map(function(r){return '<label><input type="checkbox" class="sa-room-chk" value="'+r.id+'"> '+examEsc(r.room_name)+'</label>';}).join(''):'<div style="color:#aaa;font-size:12px;">ไม่มีห้องเรียน</div>';
+  var picked=[];
+  if(editId){
+    var cur=await api('/rest/v1/exam_subjects?id=eq.'+editId+'&select=id,room_ids').catch(function(){return[];});
+    picked=examGetSaRoomIds(cur&&cur[0]?cur[0]:{id:editId}).map(String);
+  }
+  el.innerHTML=(rooms&&rooms.length)?rooms.map(function(r){return '<label><input type="checkbox" class="sa-room-chk" value="'+r.id+'"'+(picked.indexOf(String(r.id))>=0?' checked':'')+'> '+examEsc(r.room_name)+'</label>';}).join(''):'<div style="color:#aaa;font-size:12px;">ไม่มีห้องเรียน</div>';
 }
 function examCloseSaModal(){document.getElementById('exSaModal').style.display='none';}
 function examSaRoomKey(id){return 'exam_sa_rooms_'+id;}
-function examSaveSaRooms(id,roomIds){
-  try{localStorage.setItem(examSaRoomKey(id),JSON.stringify(roomIds||[]));}catch(e){}
+async function examSaveSaRooms(id,roomIds){
+  await api('/rest/v1/exam_subjects?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify({room_ids:roomIds.join(',')})});
 }
+// ห้องอยู่ในคอลัมน์ room_ids · localStorage เหลือไว้อ่านข้อมูลเก่าที่เคยเก็บเฉพาะในเครื่อง
 function examGetSaRoomIds(subj){
   if(subj&&subj.room_ids)return String(subj.room_ids).split(',').filter(Boolean);
   try{return JSON.parse(localStorage.getItem(examSaRoomKey(subj&&subj.id))||'[]')||[];}catch(e){return[];}
 }
 async function examCreateSa(){
+  var editId=EX._saEditId;
   var title=document.getElementById('exSaTitle').value.trim();
-  if(!title){toast('กรอกชื่อการสอบก่อน','err');return;}
+  if(!editId&&!title){toast('กรอกชื่อการสอบก่อน','err');return;}
   var checked=Array.from(document.querySelectorAll('.sa-room-chk:checked')).map(function(c){return c.value;});
   if(!checked.length){toast('เลือกห้องเรียนอย่างน้อย 1 ห้อง','err');return;}
+  if(editId){
+    try{
+      await examSaveSaRooms(editId,checked);
+      examCloseSaModal();
+      if(EX.standalone&&EX.subject&&String(EX.subject.id)===String(editId)){
+        // ชุดที่เปิดอยู่: โหลดรายชื่อใหม่โดยไม่ล้างผลตรวจที่ยังไม่บันทึก
+        EX.subject.room_ids=checked.join(',');
+        await examLoadStudentsFromRooms(checked);
+        await examLoadSaList();
+      }else await examSelectSa(editId);
+      toast('บันทึกห้องแล้ว');
+    }catch(e){toast('บันทึกห้องไม่สำเร็จ: '+e.message,'err');}
+    return;
+  }
   var numQ=Math.min(Math.max(parseInt(document.getElementById('exSaNumQ').value)||20,1),60);
   var choices=parseInt(document.getElementById('exSaChoices').value)||4;
-  var payload={assignment_id:null,structure_id:null,scope:'standalone',school_year:HV_YEAR,semester:G.semester,subject_name:title,exam_title:title,school_name:'โรงเรียนนายางกลักพิทยาคม',room:'',class_level:'',num_questions:numQ,choices:choices,objective_full:numQ,subjective_full:0,target_full:0,answer_key:{},question_scores:{}};
+  var payload={assignment_id:null,structure_id:null,scope:'standalone',school_year:HV_YEAR,semester:G.semester,subject_name:title,exam_title:title,school_name:'โรงเรียนนายางกลักพิทยาคม',room:'',class_level:'',num_questions:numQ,choices:choices,objective_full:numQ,subjective_full:0,target_full:0,answer_key:{},question_scores:{},room_ids:checked.join(',')};
   try{
     var saved=(await api('/rest/v1/exam_subjects',{method:'POST',headers:{'Prefer':'return=representation'},body:JSON.stringify(payload)}))[0];
-    saved._room_ids=checked;examSaveSaRooms(saved.id,checked);
     examCloseSaModal();
     await examActivateSa(saved);
     toast('สร้างข้อสอบอิสระแล้ว');
@@ -5122,7 +5147,12 @@ async function examCreateSa(){
 async function examActivateSa(subj){
   EX.subject=subj;EX.standalone=true;EX.assign=null;EX.structure=null;EX.results=[];EX.saved=0;EX.examLinks={};
   examLoadConfigToForm(subj);
-  var roomIds=subj._room_ids||examGetSaRoomIds(subj);
+  var roomIds=examGetSaRoomIds(subj);
+  if(!subj.room_ids&&roomIds.length){
+    // ย้ายห้องที่เคยเก็บในเครื่องนี้ขึ้นฐานข้อมูล เครื่องอื่นจะได้เห็นด้วย
+    subj.room_ids=roomIds.join(',');
+    examSaveSaRooms(subj.id,roomIds).catch(function(){});
+  }
   await examLoadStudentsFromRooms(roomIds);
   await examLoadSaList();
   examRenderResults();
@@ -5141,13 +5171,14 @@ async function examLoadStudentsFromRooms(roomIds){
 async function examLoadSaList(){
   if(!G.user)return;
   var el=document.getElementById('exSaList');if(!el)return;
-  var rows=await api('/rest/v1/exam_subjects?scope=eq.standalone&school_year=eq.'+HV_YEAR+'&semester=eq.'+G.semester+'&select=id,exam_title,num_questions,created_at&order=created_at.desc').catch(function(){return[];});
+  var rows=await api('/rest/v1/exam_subjects?scope=eq.standalone&school_year=eq.'+HV_YEAR+'&semester=eq.'+G.semester+'&select=id,exam_title,num_questions,room_ids,created_at&order=created_at.desc').catch(function(){return[];});
   if(!rows||!rows.length){el.innerHTML='<div style="color:#aaa;font-size:12px;">ยังไม่มีข้อสอบอิสระ</div>';return;}
   el.innerHTML=rows.map(function(r){
     var active=EX.subject&&String(EX.subject.id)===String(r.id)?' ex-sa-active':'';
     var rooms=examGetSaRoomIds(r).length;
     return '<div class="ex-sa-item'+active+'" onclick="examSelectSa('+r.id+')">'+
       '<div class="ex-sa-item-name">'+examEsc(r.exam_title)+'<span class="ex-sa-item-meta">'+r.num_questions+' ข้อ · '+rooms+' ห้อง</span></div>'+
+      '<button class="btn btn-sm" style="color:#6a1b9a;padding:2px 8px;font-size:11px;flex-shrink:0;" onclick="event.stopPropagation();examOpenSaModal('+r.id+')">แก้ห้อง</button>'+
       '<button class="btn btn-sm" style="color:#c62828;padding:2px 8px;font-size:11px;flex-shrink:0;" onclick="event.stopPropagation();examDeleteConfirm('+r.id+',\''+examEsc(r.exam_title)+'\')">ลบ</button>'+
     '</div>';
   }).join('');
