@@ -1074,6 +1074,14 @@ textarea.form-control{height:auto;padding:10px 12px;resize:vertical;}
 .exam-camera-view video{width:100%;height:100%;object-fit:cover;display:block;}
 .exam-camera-view canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;}
 .exam-camera-foot{padding:12px 14px;color:#cfd8dc;font-size:13px;line-height:1.6;}
+/* กล่องกล้องต้องพอดีจอโทรศัพท์เสมอ: ภาพกล้องย่อได้ ปุ่มถ่าย/ยืนยันต้องไม่หลุดจอ */
+.exam-camera-box{display:flex;flex-direction:column;max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);}
+.exam-camera-box>*{flex-shrink:0;}
+.exam-camera-box>.exam-camera-view{flex:0 100 auto;min-height:110px;}
+.exam-camera-view video{position:absolute;inset:0;}
+#exCamConfirm{flex:0 1 auto!important;min-height:0;overflow-y:auto;}
+#exCamConfirm>div:last-child{position:sticky;bottom:-12px;background:#182430;padding:8px 0 12px;margin-bottom:-12px;}
+@media(max-width:600px){.exam-camera-modal{padding:8px;}}
 .ex-smeta-modal{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:3100;display:none;align-items:flex-start;justify-content:center;padding:24px 14px;overflow-y:auto;}
 .ex-smeta-box{background:#fff;border-radius:12px;width:500px;max-width:100%;padding:20px 22px 18px;}
 .ex-smeta-box h3{margin:0 0 16px;font-size:16px;font-weight:700;color:#1565c0;}
@@ -4699,6 +4707,10 @@ async function examProcessPages(pages,noGuess){
   examSetProgress(pages.length,pages.length);
 }
 
+// คะแนนเต็มที่ใช้คิดผล · ข้อสอบอิสระไม่มีช่องคะแนนปลายทาง จึงใช้คะแนนเต็มของชุดข้อสอบเอง
+function examTargetFull(numQ){
+  return Number((EX.structure&&EX.structure.max_score)||EX.subject.target_full||(Number(EX.subject.objective_full||numQ)+Number(EX.subject.subjective_full||0)));
+}
 async function examGradeCanvas(page,index,key,numQ,choices,noGuess){
   var qr=await examDecodeQrFromCanvas(page.canvas).catch(function(){return null;});
   var capturedAt=new Date().toISOString();
@@ -4709,10 +4721,10 @@ async function examGradeCanvas(page,index,key,numQ,choices,noGuess){
     if(qrCrop)qr=await examDecodeQrFromCanvas(qrCrop).catch(function(){return null;});
   }
   var student=examStudentFromQr(qr)||(noGuess?null:EX.students[index])||null;
-  if(!omr.ok)return {page:index+1,file:page.name,pdfPage:page.page,ok:false,student:student,qr:qr,mapMethod:qr?'QR':'ลำดับหน้า',capturedAt:capturedAt,error:omr.reason,answers:{},objective_score:0,objective_total:Number(EX.subject.objective_full||numQ),subjective_score:0,subjective_total:Number(EX.subject.subjective_full||0),raw_score:0,raw_total:0,final_score:0,target_total:Number(EX.structure.max_score||EX.subject.target_full||0)};
+  if(!omr.ok)return {page:index+1,file:page.name,pdfPage:page.page,ok:false,student:student,qr:qr,mapMethod:qr?'QR':'ลำดับหน้า',capturedAt:capturedAt,error:omr.reason,answers:{},objective_score:0,objective_total:Number(EX.subject.objective_full||numQ),subjective_score:0,subjective_total:Number(EX.subject.subjective_full||0),raw_score:0,raw_total:0,final_score:0,target_total:examTargetFull(numQ)};
   var g=examScoreResult(omr.answers,key);
   var objTotal=Number(EX.subject.objective_full||numQ),objScore=g.keyCount?g.correct/g.keyCount*objTotal:0,subTotal=Number(EX.subject.subjective_full||0);
-  var res={page:index+1,file:page.name,pdfPage:page.page,ok:true,student:student,qr:qr,mapMethod:qr?'QR':'ลำดับหน้า',capturedAt:capturedAt,uncertain:omr.uncertain,blank:g.blank,answers:omr.answers,objective_score:objScore,objective_total:objTotal,subjective_score:0,subjective_total:subTotal,target_total:Number(EX.structure.max_score||EX.subject.target_full||0)};
+  var res={page:index+1,file:page.name,pdfPage:page.page,ok:true,student:student,qr:qr,mapMethod:qr?'QR':'ลำดับหน้า',capturedAt:capturedAt,uncertain:omr.uncertain,blank:g.blank,answers:omr.answers,objective_score:objScore,objective_total:objTotal,subjective_score:0,subjective_total:subTotal,target_total:examTargetFull(numQ)};
   // เก็บภาพกระดาษ + ตำแหน่งมาร์กเกอร์ไว้ในหน่วยความจำ (เฉพาะรอบสแกนนี้) สำหรับหน้า review เทียบภาพจริง
   if(omr.markers){res.sheetImg=page.canvas.toDataURL('image/jpeg',0.8);res.omrMarkers=omr.markers;res.omrDims={w:omr.gw,h:omr.gh};res.omrChoices=omr.choicesCount;res.omrVersion=omr.sheetVersion;res.omrOffsets=omr.offsets;}
   examRecalcResult(res);
@@ -5422,7 +5434,9 @@ async function examCaptureFrame(){
   EX.camPaused=true;
   var cv=document.createElement('canvas');cv.width=video.videoWidth;cv.height=video.videoHeight;cv.getContext('2d').drawImage(video,0,0);
   var key=EX.subject.answer_key||{},numQ=EX.subject.num_questions||20,choices=examChoiceCount(EX.subject.choices);
-  var r=await examGradeCanvas({name:'camera.jpg',page:1,canvas:cv},EX.results.length,key,numQ,choices,true);
+  var r;
+  try{r=await examGradeCanvas({name:'camera.jpg',page:1,canvas:cv},EX.results.length,key,numQ,choices,true);}
+  catch(e){examCamResume();toast('อ่านภาพไม่สำเร็จ ลองถ่ายใหม่: '+e.message,'err');return;}
   EX.camPending=r;
   examShowCamConfirm(r);
 }
